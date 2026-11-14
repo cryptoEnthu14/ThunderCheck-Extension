@@ -1,0 +1,8 @@
+{
+  "pumpfun": { "name": "pump.fun", "hosts": ["pump.fun"] },
+  "dexscreener": { "name": "DEX Screener", "hosts": ["dexscreener.com"] },
+  "axiom": { "name": "Axiom", "hosts": ["axiom.trade"] },
+  "gmgn": { "name": "GMGN", "hosts": ["gmgn.ai"] },
+  "photon": { "name": "Photon", "hosts": ["photon-sol.tinyastro.io"] },
+  "birdeye": { "name": "Birdeye", "hosts": ["birdeye.so", "birdeyeterminal.com"] }
+}

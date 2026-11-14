@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ThunderCheck</title>
+    <link rel="stylesheet" href="popup.css" />
+    <script src="popup.js" defer></script>
+  </head>
+  <body>
+    <main class="popup">
+      <header class="head">
+        <span id="logo" class="logo"></span>
+        <span class="brand">ThunderCheck</span>
+        <span class="spacer"></span>
+        <span id="version" class="version"></span>
+      </header>
+
+      <div id="notice" class="notice" hidden></div>
+
+      <section class="panel" aria-labelledby="page-title">
+        <h2 id="page-title" class="panel-title">This page</h2>
+        <div id="page" aria-live="polite"><p class="muted">Loading…</p></div>
+      </section>
+
+      <section class="panel" aria-labelledby="scan-title">
+        <h2 id="scan-title" class="panel-title">Scan a token</h2>
+        <form id="scan-form" class="scan-form" autocomplete="off">
+          <label class="sr-only" for="scan-input">Token address</label>
+          <input id="scan-input" class="input" type="text" spellcheck="false" placeholder="Solana token address" maxlength="100" />
+          <button id="scan-button" class="btn btn-primary" type="submit">Scan</button>
+        </form>
+        <div id="scan-result" aria-live="polite"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="sites-title">
+        <h2 id="sites-title" class="panel-title">Show the badge on</h2>
+        <ul id="sites" class="sites"></ul>
+      </section>
+
+      <footer class="foot">
+        <a id="privacy-link" class="link" target="_blank" rel="noopener noreferrer">Privacy policy</a>
+        <a id="help-link" class="link" target="_blank" rel="noopener noreferrer">Help</a>
+      </footer>
+    </main>
+  </body>
+</html>
