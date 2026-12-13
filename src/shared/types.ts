@@ -2,9 +2,14 @@
 
 import type { AddressKind, PageToken, SiteId } from './sites';
 
+export const RISK_SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'] as const;
+export type RiskSeverity = (typeof RISK_SEVERITIES)[number];
+
 export interface ResultRisk {
   check: string;
   status: 'fail' | 'warn';
+  /** The API's severity of the finding; null when it sent none or an unknown one. */
+  severity: RiskSeverity | null;
 }
 
 /**
@@ -53,6 +58,8 @@ export interface ExtensionConfig {
 /** Whether the extension may work at all (and on a given site), and why not. */
 export type Gate =
   | { state: 'ok' }
+  /** The API answered 451: the service is not offered in the user's region. */
+  | { state: 'region'; notice: string }
   | { state: 'paused'; notice: string }
   | { state: 'update'; notice: string; storeUrl: string | null }
   | { state: 'site_disabled' }

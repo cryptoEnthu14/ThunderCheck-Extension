@@ -55,3 +55,5 @@ kept on disk.
 ## Questions
 
 See https://thunderlaunch.fun/help or the privacy policy linked above.
+
+Contact: support@thunderlaunch.fun

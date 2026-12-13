@@ -7,12 +7,16 @@
 import { isSolanaAddress } from '../shared/base58';
 import { LINK_HOSTS } from '../shared/constants';
 import { safeLink } from '../shared/format';
-import type { ResultRisk, ResultSummary } from '../shared/types';
+import { RISK_SEVERITIES, type ResultRisk, type ResultSummary, type RiskSeverity } from '../shared/types';
 
 function text(value: unknown, max: number): string | null {
   if (typeof value !== 'string') return null;
   const trimmed = value.replace(/\s+/g, ' ').trim();
   return trimmed ? trimmed.slice(0, max) : null;
+}
+
+function severity(value: unknown): RiskSeverity | null {
+  return (RISK_SEVERITIES as readonly unknown[]).includes(value) ? (value as RiskSeverity) : null;
 }
 
 function count(value: unknown): number {
@@ -38,7 +42,7 @@ export function parseSummary(data: unknown): ResultSummary | null {
       if (!risk || typeof risk !== 'object') continue;
       const r = risk as Record<string, unknown>;
       const check = text(r.check, 80);
-      if (check && (r.status === 'fail' || r.status === 'warn')) topRisks.push({ check, status: r.status });
+      if (check && (r.status === 'fail' || r.status === 'warn')) topRisks.push({ check, status: r.status, severity: severity(r.severity) });
     }
   }
 

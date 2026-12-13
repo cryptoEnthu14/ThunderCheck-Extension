@@ -14,7 +14,7 @@ body {
   line-height: 1.4;
 }
 ::selection {
-  background: #4ade80;
+  background: #a1f3be;
   color: #000000;
 }
 .popup {
@@ -44,7 +44,7 @@ body {
   font-size: 11px;
 }
 .notice {
-  border: 1px solid #374151;
+  border: 1px solid #18202f;
   background: #020617;
   border-radius: 10px;
   padding: 10px;
@@ -55,7 +55,7 @@ body {
   margin-top: 6px;
 }
 .panel {
-  border: 1px solid #374151;
+  border: 1px solid #18202f;
   background: #020617;
   border-radius: 10px;
   padding: 10px;
@@ -85,13 +85,13 @@ body {
   min-width: 0;
   background: #020617;
   color: #ffffff;
-  border: 1px solid #374151;
+  border: 1px solid #18202f;
   border-radius: 8px;
   padding: 7px 10px;
   font: inherit;
 }
 .input:focus {
-  border-color: #4ade80;
+  border-color: #a1f3be;
   outline: none;
 }
 .input::placeholder {
@@ -112,43 +112,44 @@ body {
   white-space: nowrap;
 }
 .btn-primary {
-  background: #86efac;
+  background: #a1f3be;
   color: #000000;
   font-weight: 700;
 }
 .btn-primary:hover {
-  background: #4ade80;
+  background: #86efac;
 }
 .btn-secondary {
-  background: #1f2937;
+  background: #172033;
   color: #ffffff;
   font-weight: 600;
 }
 .btn-secondary:hover {
-  background: #374151;
+  background: #293548;
 }
 .btn:disabled {
   cursor: default;
   opacity: 0.7;
 }
 .btn-primary:disabled:hover {
-  background: #86efac;
+  background: #a1f3be;
 }
 .btn-secondary:disabled:hover {
-  background: #1f2937;
+  background: #172033;
 }
 button:focus-visible,
 a:focus-visible,
 input[type="checkbox"]:focus-visible {
-  outline: 2px solid #4ade80;
+  outline: 2px solid #a1f3be;
   outline-offset: 2px;
 }
 .link {
-  color: #4ade80;
+  color: #a1f3be;
   text-decoration: none;
   font-weight: 600;
 }
 .link:hover {
+  color: #bbf7d0;
   text-decoration: underline;
 }
 .actions {
@@ -183,7 +184,7 @@ input[type="checkbox"]:focus-visible {
   width: 16px;
   height: 16px;
   margin: 0;
-  accent-color: #4ade80;
+  accent-color: #a1f3be;
   cursor: pointer;
 }
 .site input[type="checkbox"]:disabled {
@@ -263,8 +264,8 @@ input[type="checkbox"]:focus-visible {
   font-weight: 700;
 }
 .tc-collapse-note {
-  color: #d1d5db;
-  font-weight: 600;
+  color: #f87171;
+  font-weight: 700;
 }
 .tc-label {
   color: #9ca3af;
@@ -297,7 +298,20 @@ input[type="checkbox"]:focus-visible {
   background: #f87171;
 }
 .tc-risk-warn .tc-risk-dot {
-  background: #fde047;
+  background: #facc15;
+}
+.tc-risk-warn.tc-sev-critical .tc-risk-dot,
+.tc-risk-warn.tc-sev-high .tc-risk-dot {
+  background: #f87171;
+}
+.tc-risk-warn.tc-sev-medium .tc-risk-dot {
+  background: #fb923c;
+}
+.tc-risk-warn.tc-sev-low .tc-risk-dot {
+  background: #facc15;
+}
+.tc-risk-warn.tc-sev-info .tc-risk-dot {
+  background: #9ca3af;
 }
 .tc-risk-name {
   flex: 1;

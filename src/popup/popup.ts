@@ -111,6 +111,7 @@ function siteName(id: SiteId | undefined): string {
 
 function gateText(gate: Gate): string {
   switch (gate.state) {
+    case 'region':
     case 'paused':
     case 'update':
       return gate.notice;
@@ -123,23 +124,28 @@ function gateText(gate: Gate): string {
   }
 }
 
+/** The gates that stop every lookup (not only one site's): the popup shows their notice at the top. */
+function blocksEverything(gate: Gate): boolean {
+  return gate.state === 'region' || gate.state === 'paused' || gate.state === 'update';
+}
+
 function renderNotice(): void {
   const notice = byId<HTMLDivElement>('notice');
   const gate = status?.gate;
-  if (!gate || (gate.state !== 'paused' && gate.state !== 'update')) {
+  if (!gate || !blocksEverything(gate)) {
     notice.hidden = true;
     notice.replaceChildren();
     return;
   }
   notice.hidden = false;
-  notice.replaceChildren(el(document, 'div', undefined, gate.notice));
+  notice.replaceChildren(el(document, 'div', undefined, gateText(gate)));
   if (gate.state === 'update' && gate.storeUrl) notice.appendChild(externalLink(document, gate.storeUrl, 'Get the update', 'link'));
 }
 
 function renderPage(): void {
   const container = byId<HTMLDivElement>('page');
   const gate = status?.gate;
-  if (gate?.state === 'paused' || gate?.state === 'update') {
+  if (gate && blocksEverything(gate)) {
     // The notice above says why; nothing is looked up meanwhile.
     container.replaceChildren(paragraph('Results are not available right now.', 'muted'));
     return;
@@ -277,7 +283,7 @@ async function init(): Promise<void> {
   await renderSites();
   const scanInput = byId<HTMLInputElement>('scan-input');
   const scanButton = byId<HTMLButtonElement>('scan-button');
-  const blocked = status?.gate.state === 'paused' || status?.gate.state === 'update';
+  const blocked = status ? blocksEverything(status.gate) : false;
   scanInput.disabled = blocked;
   scanButton.disabled = blocked;
 

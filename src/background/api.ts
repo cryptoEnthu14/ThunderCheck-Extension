@@ -11,7 +11,7 @@ export interface ApiFailure {
   ok: false;
   /** HTTP status, or null when no answer arrived. */
   status: number | null;
-  /** The API's `error` code, or `network` / `timeout` / `bad_response` / `http_<status>`. */
+  /** The API's `error` code (lower-cased), or `geo_restricted` (451) / `network` / `timeout` / `bad_response` / `http_<status>`. */
   code: string;
   /** Human-readable; the API's own `message` when it sent one. */
   message: string;
@@ -33,7 +33,8 @@ export interface ApiDeps {
 }
 
 const MESSAGE_MAX = 300;
-const RETRY_AFTER_MAX = 3_600;
+/** The longest wait the API gives is `capacity`'s, until the next 00:00 UTC. */
+const RETRY_AFTER_MAX = 86_400;
 
 const DEFAULT_MESSAGES: Record<string, string> = {
   network: 'Could not reach ThunderCheck. Check your connection and try again.',
@@ -45,6 +46,7 @@ const DEFAULT_MESSAGES: Record<string, string> = {
   disabled: 'ThunderCheck is temporarily switched off.',
   emergency: 'ThunderCheck is temporarily unavailable.',
   scan_failed: 'The scan failed. Try again later.',
+  geo_restricted: 'This service is not available in your region.',
   not_a_mint: 'This address is not a token.',
   invalid_mint: 'This is not a valid Solana address.',
   invalid_address: 'This is not a valid Solana address.',
@@ -96,13 +98,14 @@ export function createApi(deps: ApiDeps): Api {
         return failure(response.status, controller.signal.aborted ? 'timeout' : 'network');
       }
 
+      const unreadable = response.status === 451 ? 'geo_restricted' : 'bad_response';
       let body: unknown;
       try {
         body = JSON.parse(text);
       } catch {
-        return failure(response.status, 'bad_response');
+        return failure(response.status, unreadable);
       }
-      if (!body || typeof body !== 'object' || Array.isArray(body)) return failure(response.status, 'bad_response');
+      if (!body || typeof body !== 'object' || Array.isArray(body)) return failure(response.status, unreadable);
       const record = body as Record<string, unknown>;
 
       if (response.ok) {
@@ -111,9 +114,18 @@ export function createApi(deps: ApiDeps): Api {
           : failure(response.status, 'bad_response');
       }
 
-      const code = typeof record.error === 'string' && /^[a-z_]{1,40}$/.test(record.error) ? record.error : `http_${response.status}`;
-      const message =
-        typeof record.message === 'string' && record.message.trim() ? record.message.trim().slice(0, MESSAGE_MAX) : undefined;
+      // The v1 envelope is `{ error: 'code', message }`; the site-wide region block (451) sends
+      // `{ error: { code: 'GEO_RESTRICTED', message } }`.
+      const nested = record.error && typeof record.error === 'object' ? (record.error as Record<string, unknown>) : null;
+      const rawCode = nested ? nested.code : record.error;
+      const rawMessage = nested ? nested.message : record.message;
+      const code =
+        response.status === 451
+          ? 'geo_restricted'
+          : typeof rawCode === 'string' && /^[a-z_]{1,40}$/i.test(rawCode)
+            ? rawCode.toLowerCase()
+            : `http_${response.status}`;
+      const message = typeof rawMessage === 'string' && rawMessage.trim() ? rawMessage.trim().slice(0, MESSAGE_MAX) : undefined;
       return failure(response.status, code, message, retryAfter(record, response.headers.get('Retry-After')));
     } finally {
       clearTimeout(timer);

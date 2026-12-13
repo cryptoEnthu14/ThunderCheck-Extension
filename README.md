@@ -14,11 +14,15 @@ It is read-only: it has no wallet access, cannot trade, and sends no telemetry.
   API words it (a clean result reads "No major flags found").
 - If no result is stored, it shows a quiet **Scan with ThunderCheck** button.
   One click starts one fresh scan. Nothing scans automatically.
-- Clicking the badge opens a small card: token, score, result label, up to 3
-  top risks (failures before warnings), what could not be checked, the scan
-  time in UTC, "Not financial advice. Not an endorsement.", a **Full report**
-  link, and **Rescan** once the result has passed the server's freshness limit (before that the
-  server would only return the same stored scan).
+- Clicking the badge opens a small card: token (its symbol without a "$" and
+  its name), score, result label (with **RUGGED** or **LIQUIDITY COLLAPSED** in
+  red when the API says so), up to 3 top risks (failures before warnings; a
+  warning's dot is coloured by its severity, as on the site), what could not be
+  checked, the scan time in UTC, the disclaimer from the remote config
+  ("Automated on-chain scan. Not financial advice. Not an endorsement of any
+  token."), a **Full report** link, and **Rescan** once the result has passed
+  the server's freshness limit (before that the server would only return the
+  same stored scan).
 - The badge sits in the bottom-right corner inside a closed Shadow DOM (site
   CSS cannot touch it, it cannot touch the site). It can be hidden for the tab
   (×), and switched off per site in the popup.
@@ -80,7 +84,7 @@ cookies), no referrer, and redirects refused.
 | Call | When | Timeout |
 |---|---|---|
 | `GET /api/v1/thundercheck/{mint}/summary?client=extension&cachedOnly=true` | Automatically, on a token page: stored result only, never a scan | 8 s |
-| `GET /api/v1/thundercheck/{mint}/summary?client=extension` | Only after a click (Scan / Rescan / popup Scan): may start a fresh scan | 15 s |
+| `GET /api/v1/thundercheck/{mint}/summary?client=extension` | Only after a click (Scan / Rescan / popup Scan): may start a fresh scan | 30 s (the API answers within 25 s: the report, or `503 scan_in_progress`) |
 | `GET /api/v1/thundercheck/pair/{address}` | On DEX Screener, Axiom and Photon pages (and for a popup address that is not a mint) | 8 s |
 | `GET /api/v1/thundercheck/extension/config` | At most once an hour (5 minutes after a failure) | 8 s |
 
@@ -92,13 +96,25 @@ worker being stopped, cleared when the browser closes):
 - "not stored" (`404 not_cached`): 10 s;
 - pair answers: until the browser closes; an unknown pair: 5 minutes;
 - `429` / `503 scan_in_progress`: no call until `retryAfterSeconds` has passed
-  (30 s / 10 s when the API gives no wait).
+  (30 s / 10 s when the API gives no wait);
+- `503 paused` / `capacity` / `busy` / `quota_unavailable` (refusals of a fresh
+  scan): no fresh scan of any token until `retryAfterSeconds` has passed
+  (stored results still load). `capacity`'s wait runs to the next 00:00 UTC.
+  The extension never sends `allowStale`.
 
-Offline, timeouts, non-JSON answers and unexpected shapes are shown as a short
-message with a Retry button; the API's own `message` is shown when it sends
-one. Every server string is rendered with `textContent`, and links are only
-rendered when they are `https` on `thunderlaunch.fun` (or the Chrome Web Store
-for the update link).
+The wait comes from `retryAfterSeconds` (or the `Retry-After` header), up to a
+day. Offline, timeouts, non-JSON answers, unexpected shapes and refusals are
+shown as a short message with a Retry button; the API's own `message` is shown
+when it sends one. While a wait runs, the button reads "Try again in …" (in
+seconds up to 90 s, then minutes, then hours and minutes). Every server string
+is rendered with `textContent`, and links are only rendered when they are
+`https` on `thunderlaunch.fun` (or the Chrome Web Store for the update link).
+
+A `451` (the site answers it to every API call from a region where the service
+is not offered: `{ "error": { "code": "GEO_RESTRICTED", "message": … } }`) works
+like the off-switch: the badge and the popup show the API's message ("This
+service is not available in your region.") with no Retry button, and no call of
+any kind (config, summary, pair) is made for an hour.
 
 ## Remote controls (the off-switch)
 
@@ -112,9 +128,12 @@ for the update link).
   given) and so does the popup.
 - `disabledSites` (site ids `pumpfun`, `dexscreener`, `axiom`, `gmgn`,
   `photon`, `birdeye`): nothing is shown or called on those sites.
-- `copy.disclaimer` replaces the built-in "Not financial advice. Not an
-  endorsement." only when it still contains both "not financial advice" and
-  "not an endorsement".
+- `copy.disclaimer` replaces the built-in one only when it still contains both
+  "not financial advice" and "not an endorsement".
+
+The built-in copy (`DEFAULT_CONFIG` in `src/background/config.ts`) is the same
+text the endpoint sends (ThunderLaunch's `src/lib/thundercheck/extensionConfig.ts`);
+change both together.
 
 The config is kept in `chrome.storage.local` for 1 hour. If it cannot be
 fetched (offline, an error, a 404 while the endpoint is not deployed, an
@@ -155,6 +174,12 @@ content script references the launch link, or if UI code reads the raw
 For a local mock: `npm run mock` (serves the three endpoints on port 8787;
 `node mock/server.mjs <port>` for another port), then
 `THUNDERCHECK_API_BASE=http://127.0.0.1:8787 npm run build:dev` and load `dist/`.
+The mock answers with production's shapes, texts and waits; `POST /__mock/state`
+can make it refuse a scan as production does (`{ "errors": { "<mint>": { "refusal":
+"paused" } } }`, also `busy`, `capacity`, `quota_unavailable`, `scan_in_progress`,
+`rate_limited`, `disabled`, `emergency`, `scan_failed`, `internal_error`; add
+`delayMs` to answer late) or answer every call with the region `451`
+(`{ "geoBlocked": true }`). See the top of `mock/server.mjs`.
 
 ## Test
 
@@ -168,8 +193,8 @@ npm run test:live  # one check against the production API (see below)
   base58 checks, version comparison, display helpers, response parsing, cache
   expiry, config fetch/fallback/backoff, and the worker's message handling
   with a stubbed `fetch` (cached-only lookups, scans, pair resolution, gates,
-  429/503 handling, timeouts, offline, non-JSON, worker restart, malformed
-  messages).
+  every 429/503/500 refusal with production's message and wait, the region
+  `451`, timeouts, offline, non-JSON, worker restart, malformed messages).
 - **Browser tests** (`tests/e2e/extension.spec.ts`): build the extension
   against `mock/server.mjs` (started automatically on port 18787, override
   with `E2E_MOCK_PORT`), load it unpacked into Chromium with a fresh profile
@@ -181,12 +206,14 @@ npm run test:live  # one check against the production API (see below)
   update notice; remote `disabledSites`; per-site switch in the popup; popup
   result, launch link (popup only) and scan field; pair sites; SPA
   navigation; per-tab dismissal; config 404 defaults; rate-limit countdown;
-  a rugged result.
+  a rugged result; each refusal of a scan (paused, busy, quota_unavailable,
+  scan_in_progress, capacity) with its wait; a blocked region (451).
 - **Live check** (`tests/e2e/live.spec.ts`, only with `LIVE=1`): the
   production build against the real `https://thunderlaunch.fun` summary
   endpoint for BONK (`DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263`). The
   pump.fun page is a local fixture; the API is real. If no result is stored it
-  clicks Scan once (one fresh scan from the anonymous daily budget).
+  clicks Scan once (one fresh scan from the anonymous daily budget). It reads
+  production's config too and expects the disclaimer that config sends.
 
 Playwright uses the Chromium build in `~/Library/Caches/ms-playwright` (run
 `npx playwright install chromium` if it is missing). Screenshots land in
@@ -194,15 +221,20 @@ Playwright uses the Chromium build in `~/Library/Caches/ms-playwright` (run
 
 ## Release checklist
 
-1. The config and pair endpoints are deployed on the production API (until
-   then: the config falls back to defaults, which is fine, but DEX Screener,
-   Axiom and Photon pages show "ThunderCheck sent an answer the extension
-   could not read" because the pair lookup answers an HTML 404).
-2. Bump `version` in `package.json` (it becomes the manifest version and the
-   `X-Client` version).
+1. Check production's config
+   (`https://thunderlaunch.fun/api/v1/thundercheck/extension/config`): it
+   answers `enabled: true`, and its `minClientVersion` is at or below the
+   version being released (a higher one would show the update notice at once).
+2. Bump `version` in `package.json` for every package that changes (it becomes
+   the manifest version and the `X-Client` version).
 3. `npm test`, `npm run test:e2e`, `npm run test:live`.
 4. `npm run zip` and upload `release/thundercheck-extension-<version>.zip`.
-   Store text: `STORE_LISTING.md`. Privacy: `PRIVACY.md`.
+   A zip in `release/` is only as current as the code it was built from:
+   build it again right before uploading (`npm run zip` does). Store text:
+   `STORE_LISTING.md`. Privacy: `PRIVACY.md`.
+5. After the store approves it, set `NEXT_PUBLIC_THUNDERCHECK_EXTENSION_URL`
+   on the site to the store page, as ThunderLaunch's
+   `docs/THUNDERCHECK_EXTENSION.md` ("Publishing") describes.
 
 ## Layout
 
@@ -215,7 +247,7 @@ src/shared/                site parsers, base58, versions, formatting, DOM rende
 scripts/                   build, post-build checks, zip, icon generation
 mock/server.mjs            local mock of the three endpoints
 tests/unit/, tests/e2e/    vitest and Playwright tests
-icons/                     16/32/48/128 px icons (from ThunderLaunch's apple-touch-icon)
+icons/                     16/32/48/128 px icons (rendered from ThunderLaunch's public/logo-icon.svg by `npm run icons`)
 ```
 
 ## License

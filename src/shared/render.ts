@@ -45,8 +45,8 @@ export function logoMark(doc: Document, size: number): SVGSVGElement {
       'M252.9,56.4l146.5,84.5v131.8c0,65.9-59.6,122.1-146.5,166c-86.9-43.9-146.5-100.1-146.5-166V140.9L252.9,56.4z',
       { fill: 'none', stroke: '#ffffff', 'stroke-width': '20', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' },
     ],
-    ['M184.5,151.3H318l-13,32.9h-49.1l-25.3,78.4h-40.7l26.9-78.4H173L184.5,151.3z', { fill: '#86efac' }],
-    ['M271.4,201.5h37.8l-16,54.5H343L242.9,389.5L269,306h-32.2L271.4,201.5z', { fill: '#86efac' }],
+    ['M184.5,151.3H318l-13,32.9h-49.1l-25.3,78.4h-40.7l26.9-78.4H173L184.5,151.3z', { fill: '#a1f3be' }],
+    ['M271.4,201.5h37.8l-16,54.5H343L242.9,389.5L269,306h-32.2L271.4,201.5z', { fill: '#a1f3be' }],
   ];
   for (const [d, attributes] of paths) {
     const path = doc.createElementNS(SVG_NS, 'path');
@@ -107,7 +107,8 @@ export function resultBody(doc: Document, summary: ResultSummary, disclaimer: st
   } else {
     const list = el(doc, 'ul', 'tc-risks');
     for (const risk of risks) {
-      const item = el(doc, 'li', `tc-risk tc-risk-${risk.status}`);
+      // A warning's dot is coloured by its severity (as the site's Risks panel); a failure is always red.
+      const item = el(doc, 'li', `tc-risk tc-risk-${risk.status}${risk.severity ? ` tc-sev-${risk.severity}` : ''}`);
       item.append(el(doc, 'span', 'tc-risk-dot'), el(doc, 'span', 'tc-risk-name', risk.check));
       item.appendChild(el(doc, 'span', 'tc-risk-status', risk.status === 'fail' ? 'Failed' : 'Warning'));
       list.appendChild(item);

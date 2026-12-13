@@ -5,7 +5,7 @@ import { createConfigLoader } from '../../src/background/config';
 import { createHandler } from '../../src/background/handlers';
 import { SETTINGS_KEY } from '../../src/shared/settings';
 import type { ResultResponse, StatusResponse } from '../../src/shared/types';
-import { BONK, POOL, USDC, json, memoryArea, stubFetch, summaryData, type Route } from './helpers';
+import { BONK, POOL, REFUSALS, USDC, geoRestricted, json, memoryArea, refusal, stubFetch, summaryData, type RefusalCode, type Route } from './helpers';
 
 const CONFIG = { enabled: true, minClientVersion: '0.1.0', disabledSites: [], storeUrl: null, copy: {} };
 
@@ -21,7 +21,7 @@ function api(options: {
       return options.config instanceof Response ? options.config : json(200, { success: true, data: options.config ?? CONFIG });
     }
     const pair = /^\/api\/v1\/thundercheck\/pair\/([^/]+)$/.exec(path);
-    if (pair) return options.pair ? options.pair(decodeURIComponent(pair[1])) : json(404, { success: false, error: 'not_found' });
+    if (pair) return options.pair ? options.pair(decodeURIComponent(pair[1])) : json(404, { success: false, error: 'not_found', message: 'This address is not a known trading pair or a token.' });
     const summary = /^\/api\/v1\/thundercheck\/([^/]+)\/summary$/.exec(path);
     if (summary && options.summary) return options.summary(decodeURIComponent(summary[1]), url.searchParams.get('cachedOnly') === 'true');
     return new Response('<!doctype html>404', { status: 404 });
@@ -57,7 +57,13 @@ function setup(route: Route, shared?: { local: ReturnType<typeof memoryArea>; se
 
 const lookupMint = (mint: string, site = 'pumpfun') => ({ type: 'tc:lookup', site, address: mint, kind: 'mint' });
 const stored = (mint: string) => json(200, { success: true, data: summaryData({ mint }) });
-const notCached = () => json(404, { success: false, error: 'not_cached', message: 'No recent scan is stored for this token.' });
+const notCached = () =>
+  json(404, {
+    success: false,
+    error: 'not_cached',
+    message: 'No recent scan is stored for this token. Call again without cachedOnly to scan it.',
+  });
+const notAMint = () => json(422, { success: false, error: 'not_a_mint', message: 'This address is not an SPL Token or Token-2022 mint.' });
 
 afterEach(() => {
   vi.useRealTimers();
@@ -130,7 +136,7 @@ describe('automatic lookup', () => {
   });
 
   it('says it could not identify the token when the pair is unknown', async () => {
-    const t = setup(api({ pair: () => json(404, { success: false, error: 'not_found' }) }));
+    const t = setup(api({ pair: () => json(404, { success: false, error: 'not_found', message: 'This address is not a known trading pair or a token.' }) }));
     const response = await t.handle({ type: 'tc:lookup', site: 'axiom', address: POOL, kind: 'pair' });
     expect(response.status).toBe('unresolved');
     await t.handle({ type: 'tc:lookup', site: 'axiom', address: POOL, kind: 'pair' });
@@ -161,7 +167,7 @@ describe('fresh scans (user click)', () => {
   it('popup address scan: falls back to the pair lookup for a pool address', async () => {
     const t = setup(
       api({
-        summary: (mint) => (mint === POOL ? json(422, { success: false, error: 'not_a_mint', message: 'Not a token mint.' }) : stored(mint)),
+        summary: (mint) => (mint === POOL ? notAMint() : stored(mint)),
         pair: () => json(200, { success: true, data: { address: POOL, mint: BONK, kind: 'pair' } }),
       })
     );
@@ -187,11 +193,11 @@ describe('fresh scans (user click)', () => {
   });
 
   it('shows the API message for an address that is not a token', async () => {
-    const t = setup(api({ summary: () => json(422, { success: false, error: 'not_a_mint', message: 'That address is a wallet.' }) }));
+    const t = setup(api({ summary: () => notAMint() }));
     expect(await t.handle({ type: 'tc:scan', mint: USDC, site: null }, null)).toMatchObject({
       status: 'error',
       code: 'not_a_mint',
-      message: 'That address is a wallet.',
+      message: 'This address is not an SPL Token or Token-2022 mint.',
     });
   });
 });
@@ -215,7 +221,11 @@ describe('remote controls and settings', () => {
     );
     expect(await t.handle(lookupMint(BONK))).toEqual({
       status: 'gated',
-      gate: { state: 'update', notice: 'Update ThunderCheck to keep using it.', storeUrl: 'https://chromewebstore.google.com/detail/x' },
+      gate: {
+        state: 'update',
+        notice: 'This version of ThunderCheck is out of date. Update the extension to keep using it.',
+        storeUrl: 'https://chromewebstore.google.com/detail/x',
+      },
     });
     expect(await t.handle({ type: 'tc:scan', mint: BONK, site: 'pumpfun' })).toMatchObject({ status: 'gated' });
     expect(t.apiCalls('summary')).toHaveLength(0);
@@ -251,8 +261,13 @@ describe('remote controls and settings', () => {
 
 describe('failures', () => {
   it('honours retryAfterSeconds on 429 without touching the network', async () => {
-    const t = setup(api({ summary: () => json(429, { success: false, error: 'rate_limited', message: 'Slow down.', retryAfterSeconds: 20 }) }));
-    expect(await t.handle(lookupMint(BONK))).toMatchObject({ status: 'error', code: 'rate_limited', message: 'Slow down.', retryAfterSeconds: 20 });
+    const t = setup(api({ summary: () => refusal('rate_limited') }));
+    expect(await t.handle(lookupMint(BONK))).toMatchObject({
+      status: 'error',
+      code: 'rate_limited',
+      message: REFUSALS.rate_limited.message,
+      retryAfterSeconds: 20,
+    });
     expect(await t.handle(lookupMint(USDC))).toMatchObject({ status: 'error', code: 'rate_limited', retryAfterSeconds: 20 });
     expect(await t.handle({ type: 'tc:scan', mint: USDC, site: null })).toMatchObject({ code: 'rate_limited' });
     expect(t.apiCalls('summary')).toHaveLength(1);
@@ -271,25 +286,104 @@ describe('failures', () => {
       api({
         summary: (mint, cachedOnly) =>
           mint === BONK && !cachedOnly
-            ? json(503, { success: false, error: 'scan_in_progress', message: 'Already scanning.', retryAfterSeconds: 5 })
+            ? refusal('scan_in_progress')
             : stored(mint),
       })
     );
     expect(await t.handle({ type: 'tc:scan', mint: BONK, site: null })).toMatchObject({ code: 'scan_in_progress', retryAfterSeconds: 5 });
-    expect(await t.handle({ type: 'tc:scan', mint: BONK, site: null })).toMatchObject({ code: 'rate_limited', retryAfterSeconds: 5 });
+    // Asked again during the wait: the same answer, from the worker, without a call.
+    expect(await t.handle({ type: 'tc:scan', mint: BONK, site: null })).toMatchObject({
+      code: 'scan_in_progress',
+      message: REFUSALS.scan_in_progress.message,
+      retryAfterSeconds: 5,
+    });
     expect((await t.handle({ type: 'tc:scan', mint: USDC, site: null })).status).toBe('result');
     expect(t.apiCalls('summary')).toHaveLength(2);
   });
 
-  it('shows capacity / disabled / scan_failed messages from the API', async () => {
-    for (const [status, error] of [
-      [503, 'capacity'],
-      [503, 'disabled'],
-      [500, 'scan_failed'],
-    ] as const) {
-      const t = setup(api({ summary: () => json(status, { success: false, error, message: `msg ${error}` }) }));
-      expect(await t.handle({ type: 'tc:scan', mint: BONK, site: null })).toMatchObject({ status: 'error', code: error, message: `msg ${error}` });
+  it('shows every refusal of a scan with the API message as is and the wait it gives (never clamped)', async () => {
+    const codes: RefusalCode[] = ['paused', 'busy', 'quota_unavailable', 'capacity', 'disabled', 'emergency', 'scan_failed', 'internal_error'];
+    for (const code of codes) {
+      const t = setup(api({ summary: (_mint, cachedOnly) => (cachedOnly ? notCached() : refusal(code)) }));
+      expect(await t.handle({ type: 'tc:scan', mint: BONK, site: null })).toEqual({
+        status: 'error',
+        code,
+        message: REFUSALS[code].message,
+        retryAfterSeconds: REFUSALS[code].retryAfterSeconds,
+        mint: BONK,
+      });
     }
+  });
+
+  it('takes the wait from the Retry-After header when the body has none', async () => {
+    const t = setup(api({ summary: () => json(503, { success: false, error: 'capacity', message: 'Full.' }, { 'Retry-After': '40000' }) }));
+    expect(await t.handle({ type: 'tc:scan', mint: BONK, site: null })).toMatchObject({ code: 'capacity', retryAfterSeconds: 40_000 });
+  });
+
+  it('paused / capacity / busy / quota_unavailable hold every scan until the wait passes; stored results still load', async () => {
+    for (const code of ['paused', 'capacity', 'busy', 'quota_unavailable'] as const) {
+      const t = setup(api({ summary: (mint, cachedOnly) => (cachedOnly ? stored(mint) : refusal(code)) }));
+      expect(await t.handle({ type: 'tc:scan', mint: BONK, site: null })).toMatchObject({ code });
+      expect(await t.handle({ type: 'tc:scan', mint: USDC, site: null })).toMatchObject({
+        code,
+        message: REFUSALS[code].message,
+        retryAfterSeconds: REFUSALS[code].retryAfterSeconds,
+      });
+      expect((await t.handle(lookupMint(USDC))).status).toBe('result');
+      expect(t.apiCalls('summary').filter((call) => !call.url.searchParams.has('cachedOnly'))).toHaveLength(1);
+      t.advance((REFUSALS[code].retryAfterSeconds ?? 0) * 1000 + 1);
+      await t.handle({ type: 'tc:scan', mint: USDC, site: null });
+      expect(t.apiCalls('summary').filter((call) => !call.url.searchParams.has('cachedOnly'))).toHaveLength(2);
+    }
+  });
+
+  it('a paused scan does not ask for the last stored report (no allowStale), on any call', async () => {
+    const t = setup(api({ summary: (_mint, cachedOnly) => (cachedOnly ? notCached() : refusal('paused')) }));
+    await t.handle(lookupMint(BONK));
+    await t.handle({ type: 'tc:scan', mint: BONK, site: null });
+    await t.handle({ type: 'tc:scanAddress', address: USDC }, null);
+    expect(t.apiCalls('summary').length).toBeGreaterThan(1);
+    for (const call of t.apiCalls('summary')) expect(call.url.searchParams.has('allowStale')).toBe(false);
+  });
+
+  it('a 451 (region not served): the API message, no Retry, and no call of any kind for an hour', async () => {
+    const t = setup(api({ summary: () => geoRestricted(), pair: () => geoRestricted() }));
+    const region = { status: 'gated', gate: { state: 'region', notice: 'This service is not available in your region.' } };
+    expect(await t.handle(lookupMint(BONK))).toEqual(region);
+    const callsAfterFirst = t.calls.length;
+    expect(await t.handle(lookupMint(USDC))).toEqual(region);
+    expect(await t.handle({ type: 'tc:scan', mint: USDC, site: 'pumpfun' })).toEqual(region);
+    expect(await t.handle({ type: 'tc:scanAddress', address: USDC }, null)).toEqual(region);
+    expect(await t.handle({ type: 'tc:lookup', site: 'axiom', address: POOL, kind: 'pair' })).toEqual(region);
+    expect(((await t.handle({ type: 'tc:status' }, null)) as unknown as StatusResponse).gate).toEqual(region.gate);
+    expect(t.calls).toHaveLength(callsAfterFirst);
+    t.advance(3_600_001);
+    await t.handle(lookupMint(USDC));
+    expect(t.calls.length).toBeGreaterThan(callsAfterFirst);
+  });
+
+  it('a 451 leaves sites the user or the admin switched off silent: no region message there, no call', async () => {
+    const t = setup(api({ config: { ...CONFIG, disabledSites: ['gmgn'] }, summary: () => geoRestricted() }));
+    expect(await t.handle(lookupMint(BONK, 'birdeye'))).toMatchObject({ status: 'gated', gate: { state: 'region' } });
+    await t.local.set({ [SETTINGS_KEY]: { sites: { pumpfun: false } } });
+    const calls = t.calls.length;
+    expect(await t.handle(lookupMint(BONK, 'pumpfun'))).toEqual({ status: 'gated', gate: { state: 'user_off' } });
+    expect(await t.handle(lookupMint(BONK, 'gmgn'))).toEqual({ status: 'gated', gate: { state: 'site_disabled' } });
+    expect(t.calls).toHaveLength(calls);
+  });
+
+  it('a 451 on the config call gates before any summary call', async () => {
+    const t = setup(api({ config: geoRestricted(), summary: (mint) => stored(mint) }));
+    expect(await t.handle(lookupMint(BONK))).toMatchObject({ status: 'gated', gate: { state: 'region' } });
+    expect(t.apiCalls('summary')).toHaveLength(0);
+  });
+
+  it('a 451 without a readable body is still the region answer', async () => {
+    const t = setup(api({ summary: () => new Response('<html>Unavailable For Legal Reasons</html>', { status: 451 }) }));
+    expect(await t.handle(lookupMint(BONK))).toEqual({
+      status: 'gated',
+      gate: { state: 'region', notice: 'This service is not available in your region.' },
+    });
   });
 
   it('offline', async () => {
@@ -308,7 +402,7 @@ describe('failures', () => {
     expect(await t.handle(lookupMint(BONK))).toMatchObject({ status: 'error', code: 'bad_response' });
   });
 
-  it('times out a stored-result call after 8 s and a scan after 15 s', async () => {
+  it('times out a stored-result call after 8 s and a scan after 30 s (the API answers within 25 s)', async () => {
     vi.useFakeTimers({ now: Date.now(), toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     const hang: Route = (url, init) =>
       url.pathname.endsWith('/config')
@@ -326,7 +420,7 @@ describe('failures', () => {
     expect(await lookup).toMatchObject({ status: 'error', code: 'timeout' });
 
     const scan = t.handle({ type: 'tc:scan', mint: USDC, site: null });
-    await vi.advanceTimersByTimeAsync(14_999);
+    await vi.advanceTimersByTimeAsync(29_999);
     settled = false;
     void scan.then(() => (settled = true));
     await vi.advanceTimersByTimeAsync(0);

@@ -14,6 +14,7 @@ import {
   screenshot,
   test,
 } from './fixtures';
+import { VERSION } from './paths';
 
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 const summaryCalls = async () => (await mock.log()).filter((entry) => entry.path.endsWith('/summary'));
@@ -42,15 +43,27 @@ test('stored result: badge with score and label, card on click, launch link neve
   expect(await page.evaluate(() => getComputedStyle(document.querySelector('thundercheck-badge')!).display)).toBe('block');
   expect(await badgeStyle(page, 'tc-pill', 'background-color')).toBe('rgb(2, 6, 23)');
   expect(await badgeStyle(page, 'tc-brand', 'color')).toBe('rgb(255, 255, 255)');
-  expect(await badgeStyle(page, 'tc-score-value', 'color')).toBe('rgb(134, 239, 172)');
+  expect(await badgeStyle(page, 'tc-score-value', 'color')).toBe('rgb(161, 243, 190)'); // brand green-250
   await screenshot(page, '01-pill');
 
   await clickBadge(page, 'expand');
-  await expect.poll(() => badgeText(page)).toContain('Top-10 Concentration');
+  await expect.poll(() => badgeText(page)).toContain('Holder Concentration');
   const card = (await badgeText(page)) ?? '';
-  for (const text of ['$BONK · Bonk', 'Safety Score', 'No major flags found', 'Mutable Metadata', 'Could not check: Launch integrity', 'UTC', 'Not financial advice. Not an endorsement.', 'Full report']) {
+  for (const text of [
+    'BONK · Bonk',
+    'Safety Score',
+    'No major flags found',
+    'Update Authority / Mutable Metadata',
+    'Could not check: Launch integrity',
+    'UTC',
+    'Automated on-chain scan. Not financial advice. Not an endorsement of any token.',
+    'Full report',
+  ]) {
     expect(card).toContain(text);
   }
+  expect(card).not.toContain('$BONK');
+  // The first warning is of medium severity: its dot is orange, as on the site's Risks panel.
+  expect(await badgeStyle(page, 'tc-risk-dot', 'background-color')).toBe('rgb(251, 146, 60)');
   expect(card).toMatch(/Scanned [A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2} [AP]M UTC/);
   expect(card).not.toMatch(/\bSafe\b/);
   expect(await badgeHasAction(page, 'rescan')).toBe(false); // still inside its freshness limit: no Rescan yet
@@ -69,13 +82,13 @@ test('stored result: badge with score and label, card on click, launch link neve
   expect(calls.length).toBeGreaterThan(0);
   for (const call of calls) {
     expect(call.query).toEqual({ client: 'extension', cachedOnly: 'true' });
-    expect(call.xClient).toBe('thundercheck-extension/0.1.0');
+    expect(call.xClient).toBe(`thundercheck-extension/${VERSION}`);
     expect(call.cookie).toBeNull();
   }
-  for (const entry of await mock.log()) expect(entry.xClient).toBe('thundercheck-extension/0.1.0');
+  for (const entry of await mock.log()) expect(entry.xClient).toBe(`thundercheck-extension/${VERSION}`);
 
   await clickBadge(page, 'collapse');
-  await expect.poll(() => badgeText(page)).not.toContain('Top-10 Concentration');
+  await expect.poll(() => badgeText(page)).not.toContain('Holder Concentration');
 });
 
 test('not stored: quiet scan button, one click makes exactly one fresh scan', async ({ page }) => {
@@ -83,6 +96,7 @@ test('not stored: quiet scan button, one click makes exactly one fresh scan', as
   await expect.poll(() => badgeText(page)).toContain('Scan with ThunderCheck');
   await settle(page);
   expect((await summaryCalls()).every((call) => call.query.cachedOnly === 'true')).toBe(true);
+  expect(await badgeStyle(page, 'tc-btn-secondary', 'background-color')).toBe('rgb(23, 32, 51)'); // slate-850
   await screenshot(page, '03-scan-button');
 
   await clickBadge(page, 'scan');
@@ -125,12 +139,12 @@ test('below minClientVersion: update notice, no scan calls', async ({ page, cont
     config: { enabled: true, minClientVersion: '9.0.0', disabledSites: [], storeUrl: 'https://chromewebstore.google.com/detail/thundercheck', copy: {} },
   });
   await page.goto(`https://pump.fun/coin/${BONK}`);
-  await expect.poll(() => badgeText(page)).toContain('Update ThunderCheck to keep using it');
+  await expect.poll(() => badgeText(page)).toContain('Update the extension to keep using it');
   expect((await badgeLinks(page)).map((link) => link.href)).toEqual(['https://chromewebstore.google.com/detail/thundercheck']);
   await screenshot(page, '05-update-notice');
 
   const popup = await openPopup(context, extensionId, page);
-  await expect(popup.locator('#notice')).toContainText('Update ThunderCheck to keep using it');
+  await expect(popup.locator('#notice')).toContainText('This version of ThunderCheck is out of date. Update the extension to keep using it.');
   await expect(popup.locator('#notice a')).toHaveAttribute('href', 'https://chromewebstore.google.com/detail/thundercheck');
   await expect(popup.locator('#scan-button')).toBeDisabled();
   expect(await summaryCalls()).toHaveLength(0);
@@ -172,8 +186,9 @@ test('popup: result for the current tab with the launch link (popup only), and a
 
   const popup = await openPopup(context, extensionId, page);
   const current = popup.locator('#page');
-  await expect(current).toContainText('$BONK · Bonk');
-  await expect(current).toContainText('Not financial advice. Not an endorsement.');
+  await expect(current).toContainText('BONK · Bonk');
+  await expect(current).not.toContainText('$BONK');
+  await expect(current).toContainText('Automated on-chain scan. Not financial advice. Not an endorsement of any token.');
   const launch = current.getByRole('link', { name: 'Launch safely here' });
   await expect(launch).toHaveAttribute('href', /^https:\/\/thunderlaunch\.fun\/launch\?/);
   await expect(launch).toHaveAttribute('rel', 'noopener noreferrer');
@@ -310,12 +325,52 @@ test('a rugged result is stated plainly, with no launch link anywhere near it', 
   await expect.poll(() => badgeText(page)).toContain('Danger');
   expect(await badgeStyle(page, 'tc-score-value', 'color')).toBe('rgb(248, 113, 113)');
   await clickBadge(page, 'expand');
-  const card = (await expect.poll(() => badgeText(page)).toContain('Rugged'), (await badgeText(page)) ?? '');
+  const card = (await expect.poll(() => badgeText(page)).toContain('RUGGED'), (await badgeText(page)) ?? '');
+  expect(await badgeStyle(page, 'tc-collapse-note', 'color')).toBe('rgb(248, 113, 113)');
   expect(card.indexOf('Liquidity Pulled')).toBeLessThan(card.indexOf('Mint Authority'));
   expect(card).toContain('+2 more in the full report');
   await screenshot(page, '08-rugged');
 
   const popup = await openPopup(context, extensionId, page);
-  await expect(popup.locator('#page')).toContainText('Rugged');
+  await expect(popup.locator('#page')).toContainText('RUGGED');
   await expect(popup.getByRole('link', { name: 'Launch safely here' })).toHaveCount(0);
+});
+
+for (const [refusal, message, wait, retryAfterSeconds] of [
+  ['paused', 'Fresh scans are paused at the moment. Recent stored reports are still served.', /Try again in 10 min/, undefined],
+  ['busy', 'All fresh-scan capacity is in use right now.', /Try again in [1-5] s/, undefined],
+  ['quota_unavailable', 'Quota service temporarily unavailable', /Try again in (2\d|30) s/, undefined],
+  ['scan_in_progress', 'A scan of this mint is already running; retry shortly.', /Try again in [1-5] s/, undefined],
+  // Until the next 00:00 UTC, here a fixed 18,720 s: hours and minutes, never clamped to an hour.
+  ['capacity', 'capacity resets at UTC midnight', /Try again in 5 h 1[12] min/, 18_720],
+] as const) {
+  test(`a scan refused as ${refusal}: the API message as is and the wait before Retry`, async ({ page }) => {
+    await mock.set({ errors: { [USDC]: { refusal, retryAfterSeconds } } });
+    await page.goto(`https://pump.fun/coin/${USDC}`);
+    await expect.poll(() => badgeText(page)).toContain('Scan with ThunderCheck');
+    await clickBadge(page, 'scan');
+    await expect.poll(() => badgeText(page)).toContain(message);
+    await expect.poll(() => badgeText(page)).toMatch(wait);
+    expect((await summaryCalls()).filter((call) => call.query.cachedOnly !== 'true')).toHaveLength(1);
+    for (const call of await summaryCalls()) expect(call.query.allowStale).toBeUndefined();
+    if (refusal === 'capacity') await screenshot(page, '09-capacity');
+  });
+}
+
+test('a region the service is not offered in (451): the message, no Retry, and no more calls', async ({ page, context, extensionId }) => {
+  await mock.set({ geoBlocked: true });
+  await page.goto(`https://pump.fun/coin/${BONK}`);
+  await expect.poll(() => badgeText(page)).toContain('This service is not available in your region.');
+  expect(await badgeHasAction(page, 'retry')).toBe(false);
+  await screenshot(page, '10-region');
+  const calls = (await mock.log()).length;
+
+  await page.evaluate((mint) => history.pushState({}, '', `/coin/${mint}`), USDC);
+  await settle(page);
+  expect(await badgeText(page)).toContain('This service is not available in your region.');
+
+  const popup = await openPopup(context, extensionId, page);
+  await expect(popup.locator('#notice')).toHaveText('This service is not available in your region.');
+  await expect(popup.locator('#scan-button')).toBeDisabled();
+  expect((await mock.log()).length).toBe(calls);
 });

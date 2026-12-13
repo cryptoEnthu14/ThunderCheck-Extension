@@ -36,6 +36,7 @@ export function summaryData(overrides: Record<string, unknown> = {}): Record<str
     scannedAt: new Date(Date.now() - 30_000).toISOString(),
     ageSeconds: 30,
     maxAgeSeconds: 600,
+    stale: false,
     token: { name: 'Bonk', symbol: 'BONK' },
     safetyScore: 78,
     riskScore: 22,
@@ -47,14 +48,18 @@ export function summaryData(overrides: Record<string, unknown> = {}): Record<str
     flags: [],
     riskCount: 2,
     topRisks: [
-      { check: 'Top-10 Concentration', category: 'Holders', status: 'warn', severity: 'medium' },
-      { check: 'Mutable Metadata', category: 'Authorities', status: 'warn', severity: 'low' },
+      { check: 'Holder Concentration', category: 'Holders', status: 'warn', severity: 'medium' },
+      { check: 'Update Authority / Mutable Metadata', category: 'Authorities', status: 'warn', severity: 'low' },
     ],
     dataGaps: ['launchIntegrity'],
     reportUrl: `https://thunderlaunch.fun/thundercheck/${BONK}?utm_source=extension`,
     imageUrl: `https://thunderlaunch.fun/api/og/thundercheck/${BONK}`,
     launchUrl: 'https://thunderlaunch.fun/launch?utm_source=extension',
-    text: { short: '$BONK: No major flags found', telegramHtml: '<b>$BONK</b>' },
+    text: {
+      short:
+        'BONK: No major flags found · Safety Score 78/100 · Risks: Holder Concentration, Update Authority / Mutable Metadata · Not financial advice · Not an endorsement',
+      telegramHtml: '<b>BONK</b> · Bonk',
+    },
     ...overrides,
   };
 }
@@ -69,6 +74,64 @@ export type Route = (url: URL, init: RequestInit) => Response | Promise<Response
 
 export function json(status: number, body: unknown, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
+}
+
+/**
+ * The API's refusals as it sends them (ThunderLaunch's src/lib/thundercheck/v1Http.ts,
+ * v1Route.ts, emergency.ts and the summary route): status, message and the wait it gives.
+ */
+export const REFUSALS = {
+  rate_limited: { status: 429, message: 'Too many requests. Please wait and try again.', retryAfterSeconds: 20 },
+  scan_in_progress: { status: 503, message: 'A scan of this mint is already running; retry shortly.', retryAfterSeconds: 5 },
+  paused: {
+    status: 503,
+    message: 'Fresh scans are paused at the moment. Recent stored reports are still served.',
+    retryAfterSeconds: 600,
+  },
+  busy: {
+    status: 503,
+    message: 'All fresh-scan capacity is in use right now. Stored reports are still served; retry in a few seconds.',
+    retryAfterSeconds: 5,
+  },
+  quota_unavailable: {
+    status: 503,
+    message: 'Quota service temporarily unavailable — fresh scans are paused; cached reports are still served.',
+    retryAfterSeconds: 30,
+  },
+  capacity: {
+    status: 503,
+    message:
+      'Fresh-scan capacity for today is exhausted for this kind of caller. Cached reports are still served; capacity resets at UTC midnight.',
+    // Seconds until the next 00:00 UTC: here, 5 h 12 min.
+    retryAfterSeconds: 18_720,
+  },
+  disabled: { status: 503, message: 'ThunderCheck is temporarily unavailable.', retryAfterSeconds: 600 },
+  emergency: {
+    status: 503,
+    message: 'Platform under emergency maintenance. API operations are temporarily suspended.',
+    retryAfterSeconds: 60,
+  },
+  scan_failed: { status: 500, message: 'Could not complete the security scan. Please try again.', retryAfterSeconds: null },
+  internal_error: {
+    status: 500,
+    message: "Something went wrong on our side. Please try again; if it keeps happening, contact support with this answer's X-Request-Id.",
+    retryAfterSeconds: null,
+  },
+} as const;
+
+export type RefusalCode = keyof typeof REFUSALS;
+
+/** A refusal as the API answers it: the v1 envelope, with the wait also sent as Retry-After. */
+export function refusal(code: RefusalCode): Response {
+  const { status, message, retryAfterSeconds } = REFUSALS[code];
+  return retryAfterSeconds === null
+    ? json(status, { success: false, error: code, message })
+    : json(status, { success: false, error: code, message, retryAfterSeconds }, { 'Retry-After': String(retryAfterSeconds) });
+}
+
+/** The site-wide answer to a region where the service is not offered (ThunderLaunch's src/proxy.ts). */
+export function geoRestricted(): Response {
+  return json(451, { success: false, error: { code: 'GEO_RESTRICTED', message: 'This service is not available in your region.' } });
 }
 
 /** A fetch stub that records every call and answers through `route`. */

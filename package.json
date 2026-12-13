@@ -1,6 +1,6 @@
 {
   "name": "thundercheck-extension",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "ThunderCheck browser extension: shows a Solana token's ThunderCheck result while you look at it on a trading site.",
   "license": "Apache-2.0",
@@ -14,7 +14,7 @@
     "test:e2e": "playwright test --config=tests/e2e/playwright.config.ts",
     "test:live": "LIVE=1 playwright test --config=tests/e2e/playwright.config.ts tests/e2e/live.spec.ts",
     "mock": "node mock/server.mjs",
-    "icons": "sh scripts/icons.sh",
+    "icons": "node scripts/icons.mjs",
     "zip": "npm run build && node scripts/zip.mjs"
   },
   "devDependencies": {

@@ -6,9 +6,10 @@
  *   result (`cachedOnly=true`).
  * - `tc:scan` / `tc:scanAddress` start a fresh scan; they are sent only from a
  *   click (the badge's or the popup's button).
- * - Nothing is called while the remote off-switch is on or the installed
- *   version is below the minimum, and `retryAfterSeconds` is honoured without
- *   touching the network.
+ * - Nothing is called while the remote off-switch is on, the installed
+ *   version is below the minimum, or the API answered 451 (not offered in the
+ *   user's region), and `retryAfterSeconds` is honoured without touching the
+ *   network.
  */
 
 import { isSolanaAddress, looksLikeAddressAnyCase } from '../shared/base58';
@@ -17,7 +18,7 @@ import { isSiteId, type AddressKind, type SiteId } from '../shared/sites';
 import type { KeyValueArea } from '../shared/storage';
 import type { ExtensionConfig, Gate, ResultResponse, StatusResponse, WorkerRequest } from '../shared/types';
 import type { Api, ApiFailure, ApiResult } from './api';
-import type { Cache } from './cache';
+import type { Cache, Cooldown } from './cache';
 import type { ConfigLoader } from './config';
 import { evaluateGate } from './gate';
 import { parsePair, parseSummary } from './parse';
@@ -38,6 +39,9 @@ export interface MessageContext {
 /** Fallback wait after a 429 / 503 that did not say how long. */
 const DEFAULT_RATE_LIMIT_SECONDS = 30;
 const DEFAULT_SCAN_IN_PROGRESS_SECONDS = 10;
+
+/** Refusals of a fresh scan that hold for every token until their wait has passed (stored results are still served). */
+const SCAN_REFUSALS = new Set(['paused', 'capacity', 'busy', 'quota_unavailable']);
 
 const UNRESOLVED_MESSAGE = 'ThunderCheck could not identify the token on this page.';
 
@@ -90,27 +94,39 @@ export function createHandler(deps: HandlerDeps) {
   async function gateFor(site: SiteId | null): Promise<{ gate: Gate; config: ExtensionConfig }> {
     const config = await deps.config.get();
     const settings = await readSettings(deps.local);
-    return { gate: evaluateGate(config, deps.version, site, settings), config };
+    return { gate: evaluateGate(config, deps.version, site, settings, await deps.config.regionNotice()), config };
   }
 
-  function rateLimited(seconds: number, mint: string | null): ResultResponse {
-    return {
-      status: 'error',
-      code: 'rate_limited',
-      message: `Too many requests right now. Try again in ${seconds} s.`,
-      retryAfterSeconds: seconds,
-      mint,
-    };
+  /** The longest of the waits still running in `scopes`, or null. */
+  async function longestCooldown(...scopes: string[]): Promise<Cooldown | null> {
+    let longest: Cooldown | null = null;
+    for (const scope of scopes) {
+      const cooldown = await cache.cooldown(scope);
+      if (cooldown && (!longest || cooldown.seconds > longest.seconds)) longest = cooldown;
+    }
+    return longest;
+  }
+
+  /** The answer while a wait the API asked for is still running: its own code and message, and the time left. */
+  function waiting(cooldown: Cooldown, mint: string | null): ResultResponse {
+    return { status: 'error', code: cooldown.code, message: cooldown.message, retryAfterSeconds: cooldown.seconds, mint };
   }
 
   async function failed(result: ApiFailure, mint: string | null, scope: 'summary' | 'pair'): Promise<ResultResponse> {
+    if (result.code === 'geo_restricted') {
+      await deps.config.blockRegion(result.message);
+      return { status: 'gated', gate: { state: 'region', notice: (await deps.config.regionNotice()) ?? result.message } };
+    }
     let retryAfterSeconds = result.retryAfterSeconds;
+    const reason = { code: result.code, message: result.message };
     if (result.code === 'rate_limited') {
       retryAfterSeconds ??= DEFAULT_RATE_LIMIT_SECONDS;
-      await cache.setCooldown(scope, retryAfterSeconds);
+      await cache.setCooldown(scope, retryAfterSeconds, reason);
     } else if (result.code === 'scan_in_progress' && mint) {
       retryAfterSeconds ??= DEFAULT_SCAN_IN_PROGRESS_SECONDS;
-      await cache.setCooldown(`scan:${mint}`, retryAfterSeconds);
+      await cache.setCooldown(`scan:${mint}`, retryAfterSeconds, reason);
+    } else if (SCAN_REFUSALS.has(result.code) && retryAfterSeconds !== null) {
+      await cache.setCooldown('scan', retryAfterSeconds, reason);
     }
     return { status: 'error', code: result.code, message: result.message, retryAfterSeconds, mint };
   }
@@ -128,7 +144,7 @@ export function createHandler(deps: HandlerDeps) {
     if (known) return { ok: true, mint: known };
     if (await cache.isPairNotFound(address)) return { ok: false, response: { status: 'unresolved', message: UNRESOLVED_MESSAGE } };
     const wait = await cache.cooldown('pair');
-    if (wait > 0) return { ok: false, response: rateLimited(wait, null) };
+    if (wait) return { ok: false, response: waiting(wait, null) };
 
     const result = await once(`pair:${address}`, () => api.pair(address));
     if (result.ok) {
@@ -150,7 +166,7 @@ export function createHandler(deps: HandlerDeps) {
     if (cached) return { status: 'result', summary: cached, disclaimer };
     if (await cache.isNotCached(mint)) return { status: 'not_cached', mint, disclaimer };
     const wait = await cache.cooldown('summary');
-    if (wait > 0) return rateLimited(wait, mint);
+    if (wait) return waiting(wait, mint);
 
     const result = await once(`stored:${mint}`, () => api.summary(mint, { cachedOnly: true }));
     if (result.ok) {
@@ -168,8 +184,8 @@ export function createHandler(deps: HandlerDeps) {
 
   /** A fresh scan of `mint` (the user clicked). */
   async function scan(mint: string, disclaimer: string): Promise<ResultResponse> {
-    const wait = Math.max(await cache.cooldown('summary'), await cache.cooldown(`scan:${mint}`));
-    if (wait > 0) return rateLimited(wait, mint);
+    const wait = await longestCooldown('summary', 'scan', `scan:${mint}`);
+    if (wait) return waiting(wait, mint);
 
     const result = await once(`scan:${mint}`, () => api.summary(mint, { cachedOnly: false }));
     if (result.ok) {
@@ -238,7 +254,7 @@ export function createHandler(deps: HandlerDeps) {
         const settings = await readSettings(deps.local);
         return {
           version: deps.version,
-          gate: evaluateGate(config, deps.version, null, settings),
+          gate: evaluateGate(config, deps.version, null, settings, await deps.config.regionNotice()),
           config,
           settings,
         } satisfies StatusResponse;

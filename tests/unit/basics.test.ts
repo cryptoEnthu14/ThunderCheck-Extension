@@ -6,6 +6,7 @@ import {
   collapseNote,
   dataGapLabel,
   formatScanTime,
+  formatWait,
   orderedRisks,
   resultAgeSeconds,
   safeLink,
@@ -89,10 +90,10 @@ describe('format', () => {
   });
   it('orders risks fail before warn, keeps API order otherwise, max 3', () => {
     const risks = [
-      { check: 'A', status: 'warn' as const },
-      { check: 'B', status: 'fail' as const },
-      { check: 'C', status: 'warn' as const },
-      { check: 'D', status: 'fail' as const },
+      { check: 'A', status: 'warn' as const, severity: 'high' as const },
+      { check: 'B', status: 'fail' as const, severity: 'critical' as const },
+      { check: 'C', status: 'warn' as const, severity: null },
+      { check: 'D', status: 'fail' as const, severity: 'high' as const },
     ];
     expect(orderedRisks(risks).map((risk) => risk.check)).toEqual(['B', 'D', 'A']);
   });
@@ -101,15 +102,35 @@ describe('format', () => {
     expect(dataGapLabel('sellSimulation')).toBe('Sell simulation');
     expect(dataGapLabel('someNewSection')).toBe('Some new section');
   });
-  it('titles a token', () => {
-    expect(tokenTitle({ tokenName: 'Bonk', tokenSymbol: 'BONK', mint: BONK })).toBe('$BONK · Bonk');
-    expect(tokenTitle({ tokenName: null, tokenSymbol: 'BONK', mint: BONK })).toBe('$BONK');
+  it('titles a token, never with a cash tag', () => {
+    expect(tokenTitle({ tokenName: 'Bonk', tokenSymbol: 'BONK', mint: BONK })).toBe('BONK · Bonk');
+    expect(tokenTitle({ tokenName: null, tokenSymbol: 'BONK', mint: BONK })).toBe('BONK');
     expect(tokenTitle({ tokenName: null, tokenSymbol: null, mint: BONK })).toBe('DezX…B263');
+    // A "$" the creator put in the symbol is dropped too.
+    expect(tokenTitle({ tokenName: 'Pepe', tokenSymbol: '$PEPE', mint: BONK })).toBe('PEPE · Pepe');
+    expect(tokenTitle({ tokenName: 'PEPE', tokenSymbol: '$ PEPE', mint: BONK })).toBe('PEPE');
+    expect(tokenTitle({ tokenName: 'Bonk', tokenSymbol: '$', mint: BONK })).toBe('Bonk');
   });
-  it('notes rugged and collapsed results', () => {
-    expect(collapseNote({ rugged: true, liquidityCollapsed: true })).toBe('Rugged');
-    expect(collapseNote({ rugged: false, liquidityCollapsed: true })).toBe('Liquidity collapsed');
+  it('notes rugged and collapsed results in capitals', () => {
+    expect(collapseNote({ rugged: true, liquidityCollapsed: true })).toBe('RUGGED');
+    expect(collapseNote({ rugged: false, liquidityCollapsed: true })).toBe('LIQUIDITY COLLAPSED');
     expect(collapseNote({ rugged: false, liquidityCollapsed: false })).toBeNull();
+  });
+  it('shows a wait in seconds up to 90, then minutes, then hours', () => {
+    expect(formatWait(5)).toBe('5 s');
+    expect(formatWait(90)).toBe('90 s');
+    expect(formatWait(91)).toBe('2 min');
+    expect(formatWait(600)).toBe('10 min');
+    expect(formatWait(5_400)).toBe('90 min');
+    expect(formatWait(5_401)).toBe('1 h 31 min');
+    expect(formatWait(18_720)).toBe('5 h 12 min');
+    expect(formatWait(7_200 + 59 * 60)).toBe('2 h 59 min');
+    expect(formatWait(86_400)).toBe('24 h');
+    expect(formatWait(0)).toBe('1 s');
+  });
+  it('has the config endpoint\'s disclaimer built in', () => {
+    expect(DEFAULT_DISCLAIMER).toBe('Automated on-chain scan. Not financial advice. Not an endorsement of any token.');
+    expect(chooseDisclaimer(DEFAULT_DISCLAIMER)).toBe(DEFAULT_DISCLAIMER);
   });
   it('keeps the disclaimer unless the server text still says both things', () => {
     expect(chooseDisclaimer(undefined)).toBe(DEFAULT_DISCLAIMER);

@@ -14,8 +14,11 @@ export const CLIENT_NAME = 'thundercheck-extension';
 /** The `client` query value the summary endpoint expects from this extension. */
 export const SUMMARY_CLIENT = 'extension';
 
-/** A fresh scan can take several seconds on a cold token. */
-export const SCAN_TIMEOUT_MS = 15_000;
+/**
+ * A fresh scan. The API answers within 25 s of the request arriving (the report, or
+ * `503 scan_in_progress` when the scan is still running then), plus network time.
+ */
+export const SCAN_TIMEOUT_MS = 30_000;
 /** Every other call: stored results, config, pair lookups. */
 export const DEFAULT_TIMEOUT_MS = 8_000;
 
@@ -32,6 +35,8 @@ export const CONFIG_KEY = 'tc.config';
 export const CONFIG_CACHE_SECONDS = 3_600;
 /** After a failed config fetch, the next attempt waits this long. */
 export const CONFIG_RETRY_SECONDS = 300;
+/** After a `451` (the service is not offered in the user's region), no call is made for this long. */
+export const REGION_BLOCK_SECONDS = 3_600;
 
 /** Fixed public pages, linked from the popup. */
 export const PRIVACY_POLICY_URL = 'https://thunderlaunch.fun/privacy-policy';

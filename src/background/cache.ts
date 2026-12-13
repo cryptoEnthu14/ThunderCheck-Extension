@@ -36,6 +36,17 @@ export function summaryTtlSeconds(summary: ResultSummary, nowMs: number): number
   return Math.max(0, Math.min(SUMMARY_CACHE_MAX_SECONDS, Math.floor(summary.maxAgeSeconds - age)));
 }
 
+/** A wait the API asked for: no call in its scope until it has passed. */
+export interface Cooldown {
+  /** Seconds left (at least 1). */
+  seconds: number;
+  /** The API's code and message for the answer that started it. */
+  code: string;
+  message: string;
+}
+
+const COOLDOWN_FALLBACK = { code: 'rate_limited', message: 'Too many requests right now. Try again shortly.' };
+
 export interface Cache {
   getSummary(mint: string): Promise<ResultSummary | null>;
   putSummary(summary: ResultSummary): Promise<void>;
@@ -45,9 +56,9 @@ export interface Cache {
   putPair(address: string, mint: string): Promise<void>;
   isPairNotFound(address: string): Promise<boolean>;
   putPairNotFound(address: string): Promise<void>;
-  /** Seconds left before calls in `scope` may be made again (0 = now). */
-  cooldown(scope: string): Promise<number>;
-  setCooldown(scope: string, seconds: number): Promise<void>;
+  /** The wait still running in `scope`, or null when calls may be made. */
+  cooldown(scope: string): Promise<Cooldown | null>;
+  setCooldown(scope: string, seconds: number, reason: { code: string; message: string }): Promise<void>;
   isDismissed(tabId: number): Promise<boolean>;
   /** The token the badge was closed on in this tab, or null (not closed, or closed with no token named). */
   dismissedAddress(tabId: number): Promise<string | null>;
@@ -130,10 +141,16 @@ export function createCache(session: KeyValueArea, now: () => number): Cache {
     },
     async cooldown(scope) {
       const entry = await readLive(KEY.cooldown(scope));
-      return entry ? Math.max(1, Math.ceil(((entry.expiresAt as number) - now()) / 1000)) : 0;
+      if (!entry) return null;
+      const valid = typeof entry.code === 'string' && typeof entry.message === 'string';
+      return {
+        seconds: Math.max(1, Math.ceil(((entry.expiresAt as number) - now()) / 1000)),
+        code: valid ? (entry.code as string) : COOLDOWN_FALLBACK.code,
+        message: valid ? (entry.message as string) : COOLDOWN_FALLBACK.message,
+      };
     },
-    async setCooldown(scope, seconds) {
-      await putExpiring(KEY.cooldown(scope), seconds);
+    async setCooldown(scope, seconds, reason) {
+      await putExpiring(KEY.cooldown(scope), seconds, { code: reason.code, message: reason.message });
       await prune('cd:');
     },
     async isDismissed(tabId) {

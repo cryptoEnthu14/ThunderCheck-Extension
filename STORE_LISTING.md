@@ -7,6 +7,14 @@ safe, no guarantees. Review before submitting.
 
 ThunderCheck
 
+## Publisher
+
+ThunderWorks Corp (the developer account and the name shown as the publisher).
+
+## Support email
+
+Contact: support@thunderlaunch.fun
+
 ## Short description (124 of 132 characters)
 
 Shows a Solana token's ThunderCheck scan result as a small badge on pump.fun, DEX Screener, Axiom, GMGN, Photon and Birdeye.
@@ -54,6 +62,8 @@ Privacy: the only information sent is the token address of the page you are
 viewing (or the one you type into the popup), the extension's name and version,
 and your IP address as part of the request. Details:
 https://thunderlaunch.fun/privacy-policy
+
+Contact: support@thunderlaunch.fun
 
 ## Single purpose
 

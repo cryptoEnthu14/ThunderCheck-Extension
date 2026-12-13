@@ -108,6 +108,8 @@ function view(): BadgeView {
         link: null,
       };
     case 'gated':
+      // Not offered in this region: the API's message, with nothing to retry.
+      if (response.gate.state === 'region') return { kind: 'message', text: response.gate.notice, action: null, link: null };
       if (response.gate.state !== 'update') return { kind: 'hidden' };
       return {
         kind: 'message',

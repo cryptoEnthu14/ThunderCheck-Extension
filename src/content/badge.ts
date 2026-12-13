@@ -5,6 +5,7 @@
  * overlay and never looks like a browser or OS warning.
  */
 
+import { formatWait } from '../shared/format';
 import { canRescan, el, externalLink, logoMark, resultBody, scoreElement, secondsUntilRescan } from '../shared/render';
 import type { ResultSummary } from '../shared/types';
 import { BADGE_CSS } from './styles';
@@ -193,7 +194,7 @@ export class Badge {
     const wait = action.retryAt === null ? 0 : Math.ceil((action.retryAt - Date.now()) / 1000);
     if (wait > 0) {
       button.disabled = true;
-      button.textContent = `Try again in ${wait} s`;
+      button.textContent = `Try again in ${formatWait(wait)}`;
     }
     return button;
   }

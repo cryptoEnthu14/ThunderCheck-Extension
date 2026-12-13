@@ -2,8 +2,9 @@
 
 import type { ResultRisk, ResultSummary } from './types';
 
+/** The site's result colours (ThunderLaunch's src/lib/thundercheck/verdictPalette.ts). */
 export const SCORE_COLORS = {
-  green: '#86efac',
+  green: '#a1f3be',
   yellow: '#fde047',
   orange: '#fb923c',
   red: '#f87171',
@@ -64,22 +65,34 @@ export function shortAddress(address: string): string {
   return address.length > 10 ? `${address.slice(0, 4)}…${address.slice(-4)}` : address;
 }
 
-/** "$BONK · Bonk", "$BONK", "Bonk", or the short mint. */
+/** "BONK · Bonk", "BONK", "Bonk", or the short mint. Never a cash tag: a "$" the symbol itself starts with is dropped. */
 export function tokenTitle(summary: Pick<ResultSummary, 'tokenName' | 'tokenSymbol' | 'mint'>): string {
-  const symbol = summary.tokenSymbol ? `$${summary.tokenSymbol}` : null;
-  const name = summary.tokenName && summary.tokenName !== summary.tokenSymbol ? summary.tokenName : null;
+  const symbol = summary.tokenSymbol?.replace(/^[$\s]+/, '') || null;
+  const name = summary.tokenName && summary.tokenName !== symbol ? summary.tokenName : null;
   if (symbol && name) return `${symbol} · ${name}`;
   return symbol ?? name ?? shortAddress(summary.mint);
 }
 
-/** "Rugged" / "Liquidity collapsed" next to the result label, as the API's own text puts it. */
+/** "RUGGED" / "LIQUIDITY COLLAPSED" next to the result label, in capitals as the site shows them. */
 export function collapseNote(summary: Pick<ResultSummary, 'rugged' | 'liquidityCollapsed'>): string | null {
-  if (summary.rugged) return 'Rugged';
-  if (summary.liquidityCollapsed) return 'Liquidity collapsed';
+  if (summary.rugged) return 'RUGGED';
+  if (summary.liquidityCollapsed) return 'LIQUIDITY COLLAPSED';
   return null;
 }
 
-export const DEFAULT_DISCLAIMER = 'Not financial advice. Not an endorsement.';
+/** "45 s", "10 min", "5 h 12 min": a wait the API asked for (over 90 seconds in minutes, over 90 minutes in hours). */
+export function formatWait(seconds: number): string {
+  const total = Math.max(1, Math.ceil(seconds));
+  if (total <= 90) return `${total} s`;
+  const minutes = Math.ceil(total / 60);
+  if (minutes <= 90) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest > 0 ? `${hours} h ${rest} min` : `${hours} h`;
+}
+
+/** The config endpoint's disclaimer (ThunderLaunch's src/lib/thundercheck/extensionConfig.ts). */
+export const DEFAULT_DISCLAIMER = 'Automated on-chain scan. Not financial advice. Not an endorsement of any token.';
 
 /**
  * The disclaimer to show. The server may reword it, but only a text that still

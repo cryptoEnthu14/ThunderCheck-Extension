@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createApi } from '../../src/background/api';
 import { DEFAULT_CONFIG, createConfigLoader, parseConfig } from '../../src/background/config';
 import { CONFIG_KEY } from '../../src/shared/constants';
-import { json, memoryArea, stubFetch } from './helpers';
+import { geoRestricted, json, memoryArea, stubFetch } from './helpers';
 
 const REMOTE = {
   enabled: true,
@@ -39,6 +39,13 @@ describe('parseConfig', () => {
     expect(parseConfig({ ...REMOTE, enabled: 'yes' })).toBeNull();
     expect(parseConfig(null)).toBeNull();
     expect(parseConfig('enabled')).toBeNull();
+  });
+  it('has the config endpoint\'s notices built in', () => {
+    expect(DEFAULT_CONFIG.copy).toEqual({
+      disclaimer: 'Automated on-chain scan. Not financial advice. Not an endorsement of any token.',
+      pausedNotice: 'ThunderCheck scans are paused for maintenance. Please try again later.',
+      updateNotice: 'This version of ThunderCheck is out of date. Update the extension to keep using it.',
+    });
   });
   it('falls back field by field', () => {
     const config = parseConfig({ enabled: false, minClientVersion: 'latest', disabledSites: 'all', storeUrl: 'http://evil.example', copy: { disclaimer: 'Buy now', pausedNotice: '' } });
@@ -99,6 +106,33 @@ describe('config loader', () => {
     advance(5 * 60_000 + 1);
     await loader.get();
     expect(calls).toHaveLength(2);
+  });
+
+  it('a 451 (region not served): defaults, the API message, and no call for an hour', async () => {
+    const { loader, calls, advance } = setup(() => geoRestricted());
+    expect(await loader.get()).toEqual(DEFAULT_CONFIG);
+    expect(await loader.regionNotice()).toBe('This service is not available in your region.');
+    advance(59 * 60_000);
+    await loader.get();
+    expect(await loader.regionNotice()).not.toBeNull();
+    expect(calls).toHaveLength(1);
+    advance(60_001);
+    expect(await loader.regionNotice()).toBeNull();
+    await loader.get();
+    expect(calls).toHaveLength(2);
+  });
+
+  it('a 451 from another call blocks the config fetch too, and keeps the stored config', async () => {
+    const { loader, calls, advance } = setup(() => json(200, { success: true, data: { ...REMOTE, disabledSites: ['gmgn'] } }));
+    await loader.get();
+    await loader.blockRegion('Not here.');
+    advance(2 * 3_600_000 - 1);
+    expect(await loader.regionNotice()).toBeNull();
+    await loader.blockRegion('Not here.');
+    advance(3_600_000 - 1);
+    expect((await loader.get()).disabledSites).toEqual(['gmgn']);
+    expect(await loader.regionNotice()).toBe('Not here.');
+    expect(calls).toHaveLength(1);
   });
 
   it('makes one request for concurrent callers', async () => {

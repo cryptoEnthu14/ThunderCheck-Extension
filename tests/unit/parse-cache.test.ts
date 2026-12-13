@@ -11,8 +11,8 @@ describe('parseSummary', () => {
     expect(summary).not.toHaveProperty('verdict');
     expect(summary?.verdictLabel).toBe('No major flags found');
     expect(summary?.topRisks).toEqual([
-      { check: 'Top-10 Concentration', status: 'warn' },
-      { check: 'Mutable Metadata', status: 'warn' },
+      { check: 'Holder Concentration', status: 'warn', severity: 'medium' },
+      { check: 'Update Authority / Mutable Metadata', status: 'warn', severity: 'low' },
     ]);
     expect(summary?.launchUrl).toBe('https://thunderlaunch.fun/launch?utm_source=extension');
   });
@@ -41,14 +41,27 @@ describe('parseSummary', () => {
   it('filters malformed risks and gaps', () => {
     const summary = parseSummary(
       summaryData({
-        topRisks: [{ check: 'A', status: 'fail' }, { check: '', status: 'warn' }, { check: 'B', status: 'pass' }, 'x', null],
+        topRisks: [
+          { check: 'A', status: 'fail' },
+          { check: 'C', status: 'warn', severity: 'catastrophic' },
+          { check: 'D', status: 'warn', severity: 'critical' },
+          { check: '', status: 'warn' },
+          { check: 'B', status: 'pass' },
+          'x',
+          null,
+        ],
         dataGaps: ['market', 3, null, 'holders'],
         riskCount: 0,
       })
     );
-    expect(summary?.topRisks).toEqual([{ check: 'A', status: 'fail' }]);
+    // A missing or unknown severity is kept as null (the dot then shows a plain warning).
+    expect(summary?.topRisks).toEqual([
+      { check: 'A', status: 'fail', severity: null },
+      { check: 'C', status: 'warn', severity: null },
+      { check: 'D', status: 'warn', severity: 'critical' },
+    ]);
     expect(summary?.dataGaps).toEqual(['market', 'holders']);
-    expect(summary?.riskCount).toBe(1);
+    expect(summary?.riskCount).toBe(3);
   });
 });
 
@@ -125,16 +138,16 @@ describe('cache', () => {
     now += 2_000;
     expect(await cache.isPairNotFound('zzz')).toBe(false);
   });
-  it('counts cooldowns down', async () => {
+  it('counts cooldowns down, with the code and message that started them', async () => {
     let now = 1_000_000;
     const cache = createCache(memoryArea(), () => now);
-    expect(await cache.cooldown('summary')).toBe(0);
-    await cache.setCooldown('summary', 20);
-    expect(await cache.cooldown('summary')).toBe(20);
+    expect(await cache.cooldown('summary')).toBeNull();
+    await cache.setCooldown('summary', 20, { code: 'rate_limited', message: 'Slow down.' });
+    expect(await cache.cooldown('summary')).toEqual({ seconds: 20, code: 'rate_limited', message: 'Slow down.' });
     now += 15_500;
-    expect(await cache.cooldown('summary')).toBe(5);
+    expect((await cache.cooldown('summary'))?.seconds).toBe(5);
     now += 5_000;
-    expect(await cache.cooldown('summary')).toBe(0);
+    expect(await cache.cooldown('summary')).toBeNull();
   });
   it('keeps at most 200 entries per kind, dropping the oldest', async () => {
     let now = 1_000_000;
